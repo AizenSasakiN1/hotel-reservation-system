@@ -1,12 +1,12 @@
-
 import time
 
-from ..domain.date_range import DateRange
-from ..domain.guest import Guest
-from ..domain.reservation import Reservation
-from ..domain.room import Room
-from .interfaces import IReservationStore, INotificationSender
+from .guest import Guest
+from .domain import Reservation
+from .contracts import IReservationStore
+from .date_range import DateRange
+from hotel_booking.rooms import Room
 from .booking_result import BookingResult
+from hotel_booking.notifications import Confirmation, INotificationSender           
 
 
 class BookingService:
@@ -53,7 +53,13 @@ class BookingService:
         self.store.save(reservation)
 
         try:
-            self.email.send_confirmation(reservation)
+            self.email.send_confirmation(
+                Confirmation(
+                    reservation_id=reservation.id,
+                    guest_email=reservation.guest.email,
+                    room_number=reservation.room.number,
+                )
+            )
         except Exception:
             return BookingResult(
                 "Accepted",

@@ -2,7 +2,7 @@ from enum import Enum
 
 from .date_range import DateRange
 from .guest import Guest
-from .room import Room
+from hotel_booking.rooms import Room
 
 
 class ReservationStatus(Enum):
