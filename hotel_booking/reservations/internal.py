@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, select, text
+from uuid import uuid4
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from .date_range import DateRange
@@ -52,6 +53,57 @@ class ReservationRow(ReservationsTables):
 
 class PostgresReservationStore:
     """PostgreSQL implementation of the reservation store."""
+
+    def claim_key(self, key: str, request_hash: str):
+        inserted = self._session.execute(
+            text("""
+                INSERT INTO idempotency_keys (key, request_hash)
+                VALUES (:key, :request_hash)
+                ON CONFLICT (key) DO NOTHING
+                RETURNING key
+            """),
+            {"key": key, "request_hash": request_hash},
+        ).scalar_one_or_none()
+
+        if inserted is not None:
+            return None
+
+        return self._session.execute(
+            text("""
+                SELECT request_hash, status_code,
+                       response_body, content_type
+                FROM idempotency_keys
+                WHERE key = :key
+                FOR UPDATE
+            """),
+            {"key": key},
+        ).mappings().one()
+
+    def finish_key(self, key, status, body, content_type):
+        self._session.execute(
+            text("""
+                UPDATE idempotency_keys
+                SET status_code = :status,
+                    response_body = :body,
+                    content_type = :content_type
+                WHERE key = :key
+            """),
+            {
+                "key": key,
+                "status": status,
+                "body": body,
+                "content_type": content_type,
+            },
+        )
+
+    def lock_room(self, room: Room) -> None:
+        self._session.execute(
+            text("SELECT number FROM rooms WHERE number = :number FOR UPDATE"),
+            {"number": room.number},
+        ).one()
+
+    def next_id(self) -> str:
+        return f"R{uuid4().hex}"
 
     def __init__(self, session: Session, rooms: list[Room]) -> None:
         self._session = session
