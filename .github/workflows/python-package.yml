@@ -1,0 +1,91 @@
+name: Hotel Booking CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Start database and cache
+        run: docker compose up -d
+
+      - name: Wait for PostgreSQL
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose exec -T -e PGPASSWORD=hotel db psql -h 127.0.0.1 -U hotel -d hotel -tAc "SELECT count(*) FROM rooms"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs db
+          exit 1
+
+      - name: Wait for streaming replica
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose exec -T -e PGPASSWORD=hotel replica psql -h 127.0.0.1 -U hotel -d hotel -tAc "SELECT pg_is_in_recovery()" | grep -qx t; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs replica
+          exit 1
+
+      - name: Wait for payments database
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose exec -T -e PGPASSWORD=hotel payments psql -h 127.0.0.1 -U hotel -d payments -tAc "SELECT count(*) FROM deposits"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs payments
+          exit 1
+
+      - name: Wait for Redis message broker
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose exec -T broker redis-cli ping | grep -qx PONG; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs broker
+          exit 1
+
+      - name: Run unit and integration tests
+        run: python -m unittest -v
+
+      - name: Check module architecture
+        run: lint-imports
+
+      - name: Run normal demo
+        run: python main.py --demo
+
+      - name: Run race demo
+        run: python main.py --race
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v
